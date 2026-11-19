@@ -1,11 +1,4 @@
-# Architecture/Feature Design Document: Cangjie `Extern<T>` Type
-
-**Feature:** Language-level dynamic interoperability via `Extern<T>` and `ForeignRuntime<T>`
-
-**Spec:** [The Cangjie Extern type](https://wiki.huawei.com/domains/4014/wiki/11230/WIKI2026040810696277)
-
----
-
+# Architecture/Feature Design Document: Language-level dynamic interoperability via `Extern<T>` and `ForeignRuntime<T>`
 
 ## 1. Source and Value of Feature Requirements/Problems/Motivation
 
@@ -15,7 +8,7 @@ Existing interoperability mechanisms are language-specific, reflection-based, an
 
 `Extern<T>` introduces a runtime-agnostic abstraction for references to values managed outside the Cangjie runtime. Rather than assuming a foreign object's type system or memory layout, Cangjie treats these values as opaque references and relies on the associated ForeignRuntime implementation to define conversion semantics and dynamic operations. This approach provides a lightweight alternative to wrapper-based interop while remaining extensible to multiple foreign runtimes.
 
-The requirements for improved interop are captured in [Dynamic and gradual types for improved Cangjie–ArkTS interop](https://onebox.huawei.com/v/13b0bf0281118cb4b9ac3bd0366436eb?type=0) and the proposal document [The Cangjie Extern type](https://wiki.huawei.com/domains/4014/wiki/11230/WIKI2026040810696277). Together they motivate a language-level mechanism inspired by C# `dynamic`, but scoped explicitly to foreign runtimes rather than suspending all static typing.
+The requirements for improved interop are captured in the proposal document [The Cangjie Extern type](https://gitcode.com/Cangjie/cangjie_docs). Together they motivate a language-level mechanism inspired by C# `dynamic`, but scoped explicitly to foreign runtimes rather than suspending all static typing.
 
 ### Before vs after (user perspective)
 
@@ -140,7 +133,7 @@ flowchart TB
 
 | Component | Role |
 | --- | --- |
-| `cangjie_runtime` - std.core | (1) New file [`extern_runtime.cj`](https://github.com/CJPLUK/cangjie_runtime/compare/469f9ebc73959d3eb8d2b79b424aeceaf492bb94...feature_extern_simple_model#diff-515353015ae80d6a51e0732df3b0e55484e5d9beb4708440b17be668f06d370e) in `std.core` with `Extern<T>` struct, `ForeignRuntime<T>` interface, new exceptions, and documentation about new public declarations. Details in section [3.1. Standard library (`std.core`)](#31-standard-library-stdcore): [`Extern<T>` struct](#externt-struct), [`ForeignRuntime<T>` interface](#foreignruntimet-interface), [exceptions](#exception-hierarchy-all-in-stdcore). |
+| `cangjie_runtime` - std.core | (1) New file [`extern_runtime.cj`](https://gitcode.com/Cangjie/cangjie_runtime/pull/1919/diffs#mr_stdlib/libs/std/core/extern_runtime.cj) in `std.core` with `Extern<T>` struct, `ForeignRuntime<T>` interface, new exceptions, and documentation about new public declarations. Details in section [3.1. Standard library (`std.core`)](#31-standard-library-stdcore): [`Extern<T>` struct](#externt-struct), [`ForeignRuntime<T>` interface](#foreignruntimet-interface), [exceptions](#exception-hierarchy-all-in-stdcore). |
 | `cangjie_compiler` - Sema | (2) Type checking of Extern expressions and annotate Extern expression that need desugaring. Typing rules in section [3.2.1. Typing rules](#321-typing-rules). Implementation details in [4.1. Sema](#41-sema). |
 | `cangjie_compiler` - Desugar After Sema | (3) Additional pass to desugar annotated Extern expressions. Desugaring rules in section [3.2.2. Translation to `ForeignRuntime` calls](#322-translation-to-foreignruntime-calls). Implementation details in [4.3. Extern desugaring pass](#43-extern-desugaring-pass). |
 | `cangjie_compiler` - CHIR | (4) Dereference mapped call arguments, needed for compound assignment `x.f op= v` of a field `x.f: Extern<T>`. Details in [Compound assignment of an Extern variable or field](#compound-assignment-of-an-extern-variable-or-field). |
@@ -209,10 +202,10 @@ The default payload makes `this` fully initialized before the constructor body r
 ```cangjie
 public interface ForeignRuntime<T> where T <: ForeignRuntime<T> {
     static func memberAccess(e: Extern<T>, field: String): Extern<T>
-    static func indexedAccess(e: Extern<T>, arg: Any): Extern<T>
+    static func indexedAccess(e: Extern<T>, index: Any): Extern<T>
 
     static func memberUpdate(e: Extern<T>, field: String, value: Any): Unit
-    static func indexedUpdate(e: Extern<T>, field: Any, value: Any): Unit
+    static func indexedUpdate(e: Extern<T>, index: Any, value: Any): Unit
 
     static func functionCall(e: Extern<T>, args: Array<Any>): Extern<T>
 
@@ -226,7 +219,7 @@ public interface ForeignRuntime<T> where T <: ForeignRuntime<T> {
 | Exception | When raised |
 | --- | --- |
 | `ExternMemberAccessException` | Non-existing member access/update |
-| `ExternFunctionAccessException` | Non-existing function access |
+| `ExternFunctionAccessException` | Call of a non-callable value |
 | `ExternFunctionCallException` | Wrong arguments to function call |
 | `ExternIndexedAccessException` | Wrong index or out-of-bounds |
 | `ExternConversionException` | `fromExtern` / `toExtern` conversion failure |
@@ -243,13 +236,14 @@ public interface ForeignRuntime<T> where T <: ForeignRuntime<T> {
     - must throw `ExternConversionException` if a conversion exception occurs.
 3. `static func memberAccess(e: Extern<T>, field: String): Extern<T>`
     - must throw `ExternMemberAccessException` for a non-existing member.
-4. `static func indexedAccess(e: Extern<T>, arg: Any): Extern<T>`
+4. `static func indexedAccess(e: Extern<T>, index: Any): Extern<T>`
     - must throw `ExternIndexedAccessException` for a wrong index.
 5. `static func memberUpdate(e: Extern<T>, field: String, value: Any): Unit`
     - must throw `ExternMemberAccessException` for a non-existing member.
-6. `static func indexedUpdate(e: Extern<T>, field: Any, value: Any): Unit`
+6. `static func indexedUpdate(e: Extern<T>, index: Any, value: Any): Unit`
     - must throw `ExternIndexedAccessException` for a wrong index.
 7. `static func functionCall(e: Extern<T>, args: Array<Any>): Extern<T>`
+    - must throw `ExternFunctionAccessException` if `e` is not callable.
     - must throw `ExternFunctionCallException` for wrong arguments.
 
 These functions must throw `ForeignRuntimeException` if execution in the external runtime throws an exception.
@@ -259,10 +253,10 @@ These functions must throw `ForeignRuntimeException` if execution in the externa
 ```cangjie
 public class MockRT <: ForeignRuntime<MockRT> {
     public static func memberAccess(e: Extern<MockRT>, field: String): Extern<MockRT> { throw ExternMemberAccessException("Member not found") }
-    public static func indexedAccess(e: Extern<MockRT>, arg: Any): Extern<MockRT> { throw ExternIndexedAccessException("Invalid index") }
+    public static func indexedAccess(e: Extern<MockRT>, index: Any): Extern<MockRT> { throw ExternIndexedAccessException("Invalid index") }
     public static func memberUpdate(e: Extern<MockRT>, field: String, value: Any): Unit { throw ExternMemberAccessException("Member not found") }
-    public static func indexedUpdate(e: Extern<MockRT>, field: Any, value: Any): Unit { throw ExternIndexedAccessException("Invalid index") }
-    public static func functionCall(e: Extern<MockRT>, args: Array<Any>): Extern<MockRT> { throw ExternFunctionAccessException("Function not found") }
+    public static func indexedUpdate(e: Extern<MockRT>, index: Any, value: Any): Unit { throw ExternIndexedAccessException("Invalid index") }
+    public static func functionCall(e: Extern<MockRT>, args: Array<Any>): Extern<MockRT> { throw ExternFunctionAccessException("Not callable") }
     public static func fromExtern<R>(e: Extern<MockRT>): R { throw ExternConversionException("Unsupported conversion") }
     public static func toExtern<R>(v: R): Extern<MockRT> { throw ExternConversionException("Unsupported conversion") }
 }
@@ -305,6 +299,9 @@ When `Extern<T>` is expected in a context that allows implicit conversion (liste
 | Function or lambda body | return type, for the last expression | `func f(): Extern<T> { exp }` |
 | Default parameter value | parameter type | `func f(p!: Extern<T> = exp) {}` |
 | Array or tuple literal element | element type of the literal | `let arr: Array<Extern<T>> = [exp1, exp2]`, `let tpl: (Extern<T>, Int64) = (exp, 1)` |
+| Right operand of `??` | payload type of the left operand | `o ?? exp`, with `o: ?Extern<T>` |
+
+The expected type must be `Extern<T>` itself. A type that only contains it, such as `?Extern<T>`, `Array<Extern<T>>` or `() -> Extern<T>`, allows no conversion, except through the literal and block contexts above. In particular, a value `exp: U` is not converted and then boxed where `?Extern<T>` is expected, unlike the usual boxing of `T` where `?T` is expected; `Some<Extern<T>>(exp)` converts it explicitly. An `Extern<T>` value is boxed as usual.
 
 Implicit conversions play no part in overload resolution: a candidate whose parameter is `Extern<T>` is ranked by the usual most-specific rule, whether or not its argument needs a conversion. So a call is ambiguous when one candidate needs a conversion, another one does not, and neither is more specific.
 
@@ -341,11 +338,19 @@ let m: Extern<R> = match (x) {                    // OK, the match will be conve
     case _ => "other"
 }
 let tc: Extern<R> = try { x } catch (_: Exception) { 0 }  // OK, the try will be converted
+let none: ?Extern<R> = None
+let co = none ?? x                                // OK, x will be converted, only when none is None
 
 // No conversion
 let ints: Array<Int64> = [3]
 let arr: Array<Extern<R>> = ints                  // type error: expected Array<Extern<R>>, found Array<Int64>
 let fn: () -> Extern<R> = g                       // type error: expected () -> Extern<R>, found () -> Int64
+let o: ?Extern<R> = x                             // type error: expected ?Extern<R>, found Int64
+func p(q: ?Extern<R>) {}
+p(1)                                              // type error: 1 is not converted to ?Extern<R>
+func h5(): ?Extern<R> { 1 }                       // type error: 1 is not converted to ?Extern<R>
+let so: ?Extern<R> = Some<Extern<R>>(x)           // OK, x will be converted
+let eo: ?Extern<R> = e                            // OK, e is boxed
 match (e) {
     case 5 => ()                                  // type error: expected Extern<R>, found Int64
     case _ => ()
@@ -366,12 +371,16 @@ For a value `e: Extern<T>`, dynamic field accesses, dynamic index accesses, and 
 
 | Operation | Rule | Result type |
 |---|---|---|
-| `e.f` | No compile-time check on field `f`. | `Extern<T>` |
-| `e[idx]` | Index must be well-typed expressions of `Any` type. | `Extern<T>` |
+| `e.f` | No compile-time check on field `f`; type arguments `e.f<A>` are rejected, since the runtime only receives the name `f`. | `Extern<T>` |
+| `e[idx]` | Index must be a well-typed expression of `Any` type. Multi-index subscripts `e[i1, ..., in]` are rejected, also when updated. | `Extern<T>` |
 | `e(a1, ..., an)` | Arguments must be well-typed expressions of `Any` type; named and `inout` arguments are rejected. | `Extern<T>` |
 | `e.f = v`, `e[idx] = v`, `e.f op= v`, `e[idx] op= v` | `idx` and `v` must be well-typed expressions of `Any` type. | `Unit` |
+| `e &&= v`, `e.f &&= v`, `e[idx] \|\|= v`, ... | Type error: `&&=` and `\|\|=` apply to `Bool` only, like `&&` and `\|\|`. | - |
+| `e++`, `e.f++`, `e[idx]--`, ... | Type error: the operand of `++` and `--` must be of an integer type, and `e.f` and `e[idx]` have type `Extern<T>`. | - |
 
-Indices, arguments and update values do not implicitly call `toExtern`. Assignment to an `Extern<T>` variable follows ordinary assignment rules. Operators rewritten as member calls follow the dynamic-call rules. Multiple assignment checks each update independently.
+`ForeignRuntime.indexedAccess` and `indexedUpdate` receive a single index.
+
+Indices, arguments and update values do not implicitly call `toExtern`. Unlike `op=`, the operators `++` and `--` are not desugared into dynamic calls: in Cangjie they only apply to integer types and cannot be overloaded, so they are rejected for an `Extern<T>` operand, like for any other non-integer type. `e.f += 1` can be written instead. Assignment to an `Extern<T>` variable follows ordinary assignment rules. Operators rewritten as member calls follow the dynamic-call rules. Multiple assignment checks each update independently.
 
 Examples, with `e: Extern<R>` and `x: Int64`:
 
@@ -379,6 +388,7 @@ Examples, with `e: Extern<R>` and `x: Int64`:
 e.f                      // type Extern<R>
 e.f.g.h                  // type Extern<R>; each member access is dynamic, no compile-time check on fields `f`, `g`, `h`.
 e[0]["k"]                // type Extern<R>
+e[(0, "k")]              // type Extern<R>; a single index, the tuple (0, "k")
 e(1, "a")                // type Extern<R>; e is called as a function
 e.f(1, "a")              // type Extern<R>; arguments will not be converted
 e.f(1)(2)                // type Extern<R>; the result is called again
@@ -394,6 +404,10 @@ let i: Int64 = e.f       // type error: no implicit conversion from Extern<R>
 if (e < 1) {}            // type error: condition must be Bool
 e.f(p: 1)                // type error: named arguments are rejected
 e.f(inout x)             // type error: inout arguments are rejected
+e.f<Int64>(1)            // type error: type arguments are rejected on a dynamic member access
+e[0, "k"]                // type error: a dynamic subscript takes a single index; write e[0]["k"] or e[(0, "k")]
+e.f++                    // type error: expected integer type, found Extern<R>; write e.f += 1
+e.f &&= true             // type error: &&= and ||= apply to Bool only, like e && true
 ```
 
 #### 3.2.2 Translation to `ForeignRuntime` calls <span id="322-translation-to-foreignruntime-calls"></span>
@@ -609,6 +623,8 @@ T.indexedUpdate(tmp1, tmp2, T.functionCall(tmp4, [exp]))
 
 The same expansions apply to other compound operators, using the operator name without `=` (e.g. `"-"` for `-=`), and to any well-typed right-hand side. Any dynamic subexpressions in the receiver, index or right-hand side are recursively desugared.
 
+`&&=` and `||=` are not desugared: `&&` and `||` cannot be overloaded and evaluate their right operand only if needed, so, as for `e && v`, they are a type error for a left-hand side of type `Extern<T>`, like for any other type than `Bool`.
+
 ---
 
 ## 4. Detailed Implementation Plan
@@ -679,22 +695,28 @@ bool TypeChecker::TypeCheckerImpl::NeedTryExternConversion(const Ty& target, con
 ```cpp
 bool TypeChecker::TypeCheckerImpl::ChkWithExternConversion(ASTContext& ctx, Ty& target, Node& node)
 {
-    ctx.targetTypeMap[&node] = nullptr;
-    bool isWellTyped = Ty::IsTyCorrect(Synthesize({ctx, SynPos::EXPR_ARG}, &node)) && ReplaceIdealTy(node);
+    ctx.targetTypeMap[&node] = {};
+    auto synTy = Synthesize({ctx, SynPos::EXPR_ARG}, &node);
+    bool isWellTyped = Ty::IsTyCorrect(synTy) && ReplaceIdealTy(node);
+    // Ideal types nested in the expression, e.g. in the body of a lambda argument of a generic call, are only replaced
+    // by checking it against its own type.
+    if (isWellTyped && synTy->HasIdealTy()) {
+        isWellTyped = Check(ctx, node.GetTy(), &node);
+    }
     node.SetTy(typeManager.TryGreedySubst(node.GetTy()));
     if (!isWellTyped || !Ty::IsTyCorrect(node.GetTy()) || node.GetTy()->HasPlaceholder()) {
         return false;
     }
     // A known Extern<T> accepts any value.
     if (!target.HasPlaceholder()) {
-        return true;
+        return !NeedExternConversion(typeManager, *node.GetTy(), target) || ChkExternRuntime(node, target);
     }
     // Extern<R>, where R is to be inferred, accepts values of other types without constraining R.
     if (!node.GetTy()->IsCoreExternType()) {
         return true;
     }
     // A value of type Extern<T> is not converted and determines R in the target Extern<R>.
-    return typeManager.IsSubtype(node.GetTy(), &target);
+    return typeManager.IsSubtype(node.DataTy(), &target);
 }
 ```
 
@@ -706,10 +728,21 @@ three cases.
 
 **Typing the expression on its own.**
 
-- `ctx.targetTypeMap[&node] = nullptr` erases any expected type recorded for the node, so the expression is typed by
+- `ctx.targetTypeMap[&node] = {}` erases any expected type recorded for the node, so the expression is typed by
   itself and not as `Extern<…>`. Its own type `U` is what `DesugarExtern` later uses to generate `T.toExtern<U>(e)`.
 - `Synthesize` computes `U` in argument position. `ReplaceIdealTy` turns a literal's provisional type into its default
   type, for example `1` into `Int64`. `isWellTyped` is false if either step fails.
+- `ReplaceIdealTy` only replaces the type of the node itself. If the synthesized type contains an ideal type, the node
+  is checked again with `Check` against its own type, now without ideal types, which also types the nodes inside it.
+  This is needed for a lambda argument of a generic call:
+  ```cangjie
+  func plain<T>(p: Extern<RT>, x: T): T { x }
+  plain({ => 1 }, 2)
+  ```
+  The lambda gets the type `() -> Int64`, but without the second check the nodes of its body, such as the literal `1`,
+  keep their ideal types, and the AST validation after Sema reports `semantic error`. Checking `{ => 1 }` against
+  `() -> Int64` gives them their final types. The second check only runs when `Synthesize` succeeded, so it does not
+  repeat the errors reported for the expression.
 - `TryGreedySubst` replaces type variables in `U` that the current inference has already solved. If `U` came out as
   `Box<T'>` and `T'` is known to be `Int64`, the node gets `Box<Int64>`.
 
@@ -717,7 +750,7 @@ three cases.
 
 | Condition | Meaning |
 |---|---|
-| `!isWellTyped` | Typing or literal defaulting failed, for example a type error inside the expression. |
+| `!isWellTyped` | Typing, literal defaulting or the second check failed, for example a type error inside the expression. |
 | `!Ty::IsTyCorrect(node.GetTy())` | The resulting type is invalid. |
 | `node.GetTy()->HasPlaceholder()` | `U` still contains unsolved type variables. `toExtern<U>` needs a fully known `U`, so the expression's type has to be fixed before it can be converted. |
 
@@ -729,6 +762,9 @@ such as the `R'` in `Extern<R'>`. The three remaining checks are applied in orde
    - an `Extern<RT>` value, which needs no conversion;
    - an `Extern<RT2>` value, which is converted across runtimes;
    - `Nothing`, such as a `throw`, which `NeedExternConversion` never converts.
+
+   The only exception is a conversion to `Extern<Nothing>`, which `ChkExternRuntime` ([section 4.4](#44-helpers))
+   reports: `Nothing` satisfies `Nothing <: ForeignRuntime<Nothing>`, but it has no `toExtern` to call.
 2. `!node.GetTy()->IsCoreExternType()`: the expected type is `Extern<R'>` and the expression isn't an Extern value,
    for example `1` or `[1]`. Accept it without constraining `R'`; the runtime must come from somewhere else.
 3. `typeManager.IsSubtype(node.GetTy(), &target)`: the expected type is `Extern<R'>` and the expression is an Extern
@@ -742,21 +778,51 @@ such as the `R'` in `Extern<R'>`. The three remaining checks are applied in orde
 **Correspondence with type-argument inference solver for generic calls.** During type argument inference, the constraint solver also accepts an argument
 where its parameter type contains `Extern<T>`, through `AcceptsExternConversion` in
 [`src/Sema/LocalTypeArgumentSynthesis.cpp`](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/LocalTypeArgumentSynthesis.cpp).
-The two must agree: inference may re-check an argument against its parameter type while some type variables are
-still unsolved, and the base compiler assumes that this check succeeds when unification did.
+The solver may accept more than the check, because it sees only types: every argument is checked against its
+instantiated parameter type afterwards, and that check reports the error. Like the boxing of a value into an `Option`,
+the solver accepts a conversion only where the type in the parameter position allows it. As a consequence, a
+conversion inside the type argument of a generic type, such as the elements of an array literal for
+`Array<(T, Extern<RT>)>`, needs explicit type arguments.
 
 <details>
 <summary>How the solver accepts conversions</summary>
 
 The solver change is small. The argument pack gets a flag `externConversion`, set only while the arguments of a call
-are matched against its parameters. `UnifyOne` then treats `argTy <: paramTy` as holding without constraints if one
-side accepts the other by conversion, where neither `Nothing` nor a type with placeholders is ever accepted:
+are matched against its parameters. `UnifyOne` then treats `argTy <: paramTy` as holding without constraints if the
+part of the parameter type accepts the part of the argument type by conversion, where neither `Nothing` nor a type
+with placeholders is ever accepted:
 - an `Extern<T>` without placeholders, or a type without placeholders containing one, accepts any type, like case 1;
 - `Extern<R'>` accepts any type that is not Extern, leaving `R'` unconstrained, like case 2. An `Extern<T>` argument
   goes through normal matching, which gives `R' = T`, like case 3.
 
-The flag is off for the return type and for matching the bounds of a type variable against each other, where no value
-is converted.
+The flag `externConversion` is off for the return type and for matching the bounds of a type variable against each
+other, where no value is converted.
+
+As with `Option` boxing, a conversion is accepted only for the type in the parameter position of
+`UnifyOne(argTy, paramTy)`; a value is converted to `Extern<T>`, never from it. An `Extern<RT>` argument for an
+`Int64` parameter is therefore rejected like any other mismatch. The solver matches an invariant type argument in both
+directions (`A <: B` and `B <: A`), and the second direction rejects a conversion inside it. Function parameter types
+are also matched in reverse, so a lambda parameter there must have type `Extern<T>` or no type annotation. A call that
+converts inside the type argument of a generic type needs explicit type arguments, as it does for `Option` boxing:
+
+```cangjie
+func firstOfPairs<T>(p: Array<(T, Extern<RT>)>): T { p[0][0] }
+
+firstOfPairs([("a", 1)])          // error: unable to infer generic argument
+firstOfPairs<String>([("a", 1)])  // OK: 1 is converted
+```
+
+The limitation does not apply to tuples, function results and `Option` types, which are covariant, nor to a parameter
+type without type variables, such as `Array<Extern<RT>>`, which is accepted as a whole: `f(0, [1, 2])` is still
+inferred for `f<T>(x: T, a: Array<Extern<RT>>)`. In overload resolution, as with `Option` boxing, a candidate that
+would convert inside a type argument is not selected without type arguments. With `choose<T>(v: T,
+p: Collection<(Extern<RT>, T)>)` and `choose<T>(v: T, p: Any)`, `choose(0, [(1, 2)])` selects the second, and
+`choose<Int64>(0, [(1, 2)])` the first.
+
+The solver still accepts more than `ChkWithExternConversion`, because it only sees types. For a parameter of type
+`Array<Extern<RT>>`, `[1, 2]` and an existing `ints: Array<Int64>` both have type `Array<Int64>`, but only the
+literal's elements can be converted. The check of the argument rejects `ints` with "mismatched types". In overload
+resolution, a candidate rejected in this way is dropped like any candidate whose arguments don't check.
 
 </details>
 
@@ -766,10 +832,10 @@ A dynamic field access, index access, or call is typed `Extern<T>`, the type of 
 
 | Source | Where | Rule |
 |---|---|---|
-| `e.f` | `InferMemberAccess` in [NameReferenceExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckExpr/NameReferenceExpr.cpp) | if `e: Extern<T>` then `ty = Extern<T>` |
-| `e[idx]` | `ChkSubscriptExpr` in [SubscriptExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckExpr/SubscriptExpr.cpp)  |  if `e: Extern<T>` then `ty = Extern<T>`, `idx` has any valid type |
-| `e(args)`, `e.f(args)` | `ChkCallExpr` in [TypeCheckCall.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckCall.cpp), before candidate lookup | if `e: Extern<T>`/`e.f : Extern<T>` then `ty = Extern<T>`; arguments of any type; named and `inout` arguments are errors |
-| `e.f = v`, `e[idx] = v`, `e.f op= v`, `e[idx] op= v` | `SynAssignExpr` in [AssignExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckExpr/AssignExpr.cpp), before operator overloading | if `e : Extern<T>` then `ty = Unit`; the left value has type `Extern<T>`; `v`, `idx` of any type |
+| `e.f` | `InferMemberAccess` in [NameReferenceExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckExpr/NameReferenceExpr.cpp) | if `e: Extern<T>` then `ty = Extern<T>`; type arguments and `T = Nothing` are errors |
+| `e[idx]` | `ChkSubscriptExpr` in [SubscriptExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckExpr/SubscriptExpr.cpp)  |  if `e: Extern<T>` then `ty = Extern<T>`, `idx` has any valid type; multi-index subscripts and `T = Nothing` are errors |
+| `e(args)`, `e.f(args)` | `ChkCallExpr` in [TypeCheckCall.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckCall.cpp), before candidate lookup | if `e: Extern<T>`/`e.f : Extern<T>` then `ty = Extern<T>`; arguments of any type; named and `inout` arguments and `T = Nothing` are errors |
+| `e.f = v`, `e[idx] = v`, `e.f op= v`, `e[idx] op= v` | `SynAssignExpr` in [AssignExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckExpr/AssignExpr.cpp), before operator overloading | if `e : Extern<T>` then `ty = Unit`; the left value has type `Extern<T>`; `v`, `idx` of any type; type arguments on `e.f`, multi-index subscripts, `&&=`, `\|\|=` and `T = Nothing` are errors |
 
 The changes to these functions in pseudocode:
 
@@ -777,12 +843,16 @@ The changes to these functions in pseudocode:
 InferMemberAccess(ma):                     // ma is e.f
     synthesize e
     if IsDynamicExternMemberAccess(ma):    // e is an Extern<T> value, e.f is not a left value
+        report type arguments              // the foreign runtime only receives the name f
+        ChkExternRuntime(ma, e.ty)         // report T = Nothing, which has no runtime functions
         ma.ty = e.ty                       // no member lookup, no target
 
 ChkSubscriptExpr(se):                      // se is e[idx]
     synthesize e and the index             // already done for every subscript
     if IsDynamicExternSubscript(se):       // before the rewrite into e.[](idx)
         ChkExternSubscript(se):
+            report a multi-index subscript // the foreign runtime receives a single index
+            ChkExternRuntime(se, e.ty)
             se.ty = e.ty
 
 ChkCallExpr(ce):                           // ce is e(args)
@@ -792,14 +862,17 @@ ChkCallExpr(ce):                           // ce is e(args)
                                            // they may have any type but cannot be named nor inout.
             report named and inout arguments
             synthesize the arguments without a target
+            ChkExternRuntime(ce, e.ty)
             ce.ty = e.ty
 
 SynAssignExpr(ae):                         // ae is a dynamic member/index update, including op=
     synthesize e                           // the receiver of the left value
     if IsDynamicExternUpdate(ae):          // before operator overloading
-        SynExternUpdate(ae):               // The indices and the value are passed to the foreign runtime as Any,
+        SynExternUpdate(ae):               // The index and the value are passed to the foreign runtime as Any,
                                            // so they may have any type.
+            report type arguments of e.f, a multi-index subscript e[i1, ..., in], &&= and ||=
             synthesize the index and v without a target
+            ChkExternRuntime(ae, e.ty)
             ae.leftValue.ty = e.ty
             ae.ty = Unit
 ```
@@ -885,6 +958,14 @@ visit(node):
 
 `visit` is the pre-visit callback of the AST `Walker`, called on the package and on every node it reaches.
 
+The runtime functions may read global and static variables, so when the pass creates runtime calls, `DesugarExtern` runs `CheckGlobalVarInitialization` again over the package, as Sema runs it on calls written by hand. Its diagnostics are all errors, and the stage only runs when Sema reported none, so the second run only reports uses introduced by the runtime calls:
+
+```cangjie
+let converted: Extern<RT> = 1 // error: 'answer' is used before initialization, by RT.toExtern
+let answer = 42
+// with RT.toExtern reading answer
+```
+
 #### 4.3.2. Implicit conversions
 
 The pass converts a value `e: U` wherever `Extern<T>` is expected in the following cases:
@@ -898,6 +979,9 @@ The pass converts a value `e: U` wherever `Extern<T>` is expected in the followi
 | `FuncBody` | last expression of `body` | return type | `func g(): Extern<RT> { 1 }` | `func g(): Extern<RT> { RT.toExtern<Int64>(1) }` |
 | `ArrayLit` of type `Array<E>` | each element | `E` | `let arr: Array<Extern<RT>> = [1, "a"]` | `let arr: Array<Extern<RT>> = [RT.toExtern<Int64>(1), RT.toExtern<String>("a")]` |
 | `TupleLit` of type `(E1, ..., En)` | each component | `Ei` | `let tpl: (Extern<RT>, Int64) = (1, 2)` | `let tpl: (Extern<RT>, Int64) = (RT.toExtern<Int64>(1), 2)` |
+| `MatchExpr` desugared from `o ?? v`, of type `Extern<T>` | last expression of the wildcard case `v` | `Extern<T>` | `o ?? 1` with `o: ?Extern<RT>` | `match (o) { case Some(x) => x case _ => RT.toExtern<Int64>(1) }` |
+
+Other expressions made of blocks of code, such as `if`, `match` or `try`, are converted as a whole by the context they appear in. The match desugared from `o ?? v` is the only one with a case to convert: its `Some` case already has type `Extern<T>`, and `v` must be converted only when it is evaluated.
 
 ```text
 if NeedExternConversion(U, Extern<T>):
@@ -929,7 +1013,7 @@ In `e.a.b(1)`, the call is replaced first, then `e.a.b` and `e.a` become nested 
 
 Sema rewrites `lhs op= v`, with `lhs: Extern<T>` a variable or a field of a non-Extern value, into `lhs = lhs'.op(v)`, where `lhs'` is mapped to `lhs`. The pass turns `lhs'.op(v)` into `T.functionCall(T.memberAccess(lhs', "op"), [v])` and keeps the mapping, so `lhs` is evaluated once.
 
-CHIR change, `TranslateTrivialArgWithNoSugar` in [TranslateCallExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/CHIR/AST2CHIR/TranslateASTNode/TranslateCallExpr.cpp): for a field, the mapped value is a reference, so a mapped argument is dereferenced with `GetDerefedValue`.
+No CHIR change is needed: for a field, the mapped value is a reference, and CHIR already dereferences an argument passed for a parameter of known type, such as `lhs'` in `T.memberAccess(lhs', "op")`.
 
 ##### Compound assignment of an index with Extern subscript operators
 
@@ -953,8 +1037,8 @@ c[next()] += 1   // c.[](RT.toExtern(next()), value: c.[](RT.toExtern(next()')).
 | `T.toExtern(i)`, written by the user | `T.toExtern(i)` | 1 |
 
 Changes:
-- `TryConvert`: `i'` is mapped to the operand of the conversion of `i`, on its innermost `desugarExpr`, where CHIR reads it.
-- `ProcessMapExpr` in [TranslateCallExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/CHIR/AST2CHIR/TranslateASTNode/TranslateCallExpr.cpp): when the setter's index is converted, the operand's value is cached for `i'`.
+- `TryConvert`: `i'` is mapped to the operand of the conversion of `i`, on its innermost `desugarExpr`, where CHIR reads it. `GetConvertedOperand` finds that operand with `GetImplicitToExternCall` ([section 4.4](#44-helpers)).
+- `ProcessMapExpr` in [TranslateCallExpr.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/CHIR/AST2CHIR/TranslateASTNode/TranslateCallExpr.cpp): when the setter's index is converted, which it recognizes with `GetImplicitToExternCall`, the operand's value is cached for `i'`.
 
 ##### Compound assignment of a dynamic member or index
 
@@ -964,7 +1048,7 @@ For `e.f op= v` or `e[i] op= v` with `e: Extern<T>`, `BuildCompoundAssignment` i
 
 - `Ty::IsCoreExternType()` in [Types.h](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_include/cangjie/AST/Types.h) / [Types.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/AST/Types.cpp): a struct of the core package named `Extern` with one type argument. It uses the new constants `STD_LIB_EXTERN` and `STD_LIB_FOREIGN_RUNTIME` from [ConstantsUtils.h](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_include/cangjie/Utils/ConstantsUtils.h).
 
-- `NeedExternConversion(typeManager, from, to)` in [TypeCheckUtil.h](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckUtil.h) / [TypeCheckUtil.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckUtil.cpp), shared by the const checker and the desugaring:
+- `NeedExternConversion(typeManager, from, to)` in [TypeCheckUtil.h](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckUtil.h) / [TypeCheckUtil.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckUtil.cpp), shared by `ChkWithExternConversion`, the const checker and the desugaring:
   ```cpp
   // `to` is `Extern<T>`, `from` is a valid type, not `Nothing`, and not a subtype of `to`
   bool NeedExternConversion(TypeManager& typeManager, Ty& from, Ty& to);
@@ -977,19 +1061,25 @@ For `e.f op= v` or `e[i] op= v` with `e: Extern<T>`, `BuildCompoundAssignment` i
 
   // ma is a read of any member f of an Extern<T> value e: e.f
   // (a left value e.f in e.f = v is handled by IsDynamicExternUpdate)
+  // && and || are excluded: x &&= v is tried as x = x.&&(v), which is therefore rejected
   bool IsDynamicExternMemberAccess(const MemberAccess& ma);
 
-  // se is a read of an index of any type on an Extern<T> value e: e[i]
-  // (a left value e[i] in e[i] = v is handled by IsDynamicExternUpdate)
+  // se is a read of indices of any type on an Extern<T> value e: e[i1, ..., in]
+  // (a left value in e[i] = v is handled by IsDynamicExternUpdate;
+  // the number of indices is checked by ChkExternSubscriptIndexCount)
   bool IsDynamicExternSubscript(const SubscriptExpr& se);
 
-  // ae assigns to a member or to an index of an Extern<T> value e:
-  // e.f = v, e[i] = v, e.f op= v, e[i] op= v
+  // ae assigns to a member or to indices of an Extern<T> value e:
+  // e.f = v, e[i1, ..., in] = v, e.f op= v, e[i1, ..., in] op= v
   bool IsDynamicExternUpdate(const AssignExpr& ae);
 
   // expr is one of the above and has no desugarExpr yet; used by DesugarExtern and the const checker
   bool IsDynamicExternOperation(const Expr& expr);
   ```
+- `GetReturnTy(fb)` in [TypeCheckUtil.h](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckUtil.h) / [TypeCheckUtil.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeCheckUtil.cpp), shared by `DesugarExtern` and the const checker: the type of the values returned by a function body, or null if it is ill-typed or a constructor.
+- `GetImplicitToExternCall(expr)` in [AST/Utils.h](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_include/cangjie/AST/Utils.h) / [Utils.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/AST/Utils.cpp): the implicit call `T.toExtern(e)` that `expr` is desugared into, used by `GetConvertedOperand` in the desugaring and by `ProcessMapExpr` in CHIR.
+- `ChkExternRuntime(node, externTy)` in [TypeChecker.cpp](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_src/Sema/TypeChecker.cpp), used by `ChkWithExternConversion` and the checks of the dynamic operations ([section 4.1.3](#413-dynamic-operations)): the runtime `T` of `Extern<T>` cannot be `Nothing` where its static functions are called. Like a type parameter with static members instantiated by `Nothing`, this is reported with the existing `sema_cannot_instantiated_by_incomplete_type`. The type `Extern<Nothing>` itself is accepted, as `Bar<Nothing>` is for `struct Bar<T> where T <: Foo<T>`, but no value of it can be created and no dynamic operation on it compiles.
+- New diagnostics in [DiagnosticSema.def](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317/diffs#mr_include/cangjie/Basic/DiagRefactor/DiagnosticSema.def): `sema_extern_operation_in_const` and `sema_extern_conversion_in_const` ([section 4.1.4](#414-extern-in-const-code)), `sema_extern_member_type_arguments` for type arguments on a dynamic member access, and `sema_extern_subscript_multiple_indices` for a dynamic subscript with several indices.
 
 ---
 
@@ -1037,7 +1127,7 @@ The `Extern<T>` feature introduces a language-level interoperability mechanism t
 3. Provides precise, typed exceptions for foreign operation failures.
 4. Generalizes beyond ArkTS to any foreign runtime.
 
-The compiler implementation ([Git code PR #1871](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317)) adds `DesugarExtern.cpp` and Sema support, plus the forced cast parsing described in [Appendix A](#appendix-a). The standard library adds `Extern<T>`, `ForeignRuntime<T>`, and exception classes to `std.core`. CI validation has passed.
+The compiler implementation ([Git code PR #2317](https://gitcode.com/Cangjie/cangjie_compiler/pull/2317)) adds Sema support and the `DesugarExtern` pass in `ExternDesugaring.cpp`; the forced cast of [Appendix A](#appendix-a) is not part of it. The standard library adds `Extern<T>`, `ForeignRuntime<T>`, and exception classes to `std.core`. CI validation has passed.
 
 ---
 
